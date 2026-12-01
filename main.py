@@ -61,6 +61,17 @@ MAX_SLIP = 100
 MIN_SELL_VALUE = 100_000_000  # $100: smallest sell the replay accepts alone
 
 
+def trunc_bps(numer, denom):
+    """Basis points of numer/denom, truncated toward zero (not floored).
+
+    Python's // floors, so a -59.9 bps move would read as -60 and trip a
+    -60 bps stop a bar early. Truncation keeps integer threshold checks
+    identical to the float backtest this bot was validated against.
+    """
+    q = abs(numer) * 10000 // denom
+    return -q if numer < 0 else q
+
+
 class Pulse:
     def __init__(self):
         self.closes = []          # raw closes, price_scale 5
@@ -80,7 +91,7 @@ class Pulse:
         if j < 0:
             j = 0
         base = self.closes[j]
-        return (self.closes[i] - base) * 10000 // base
+        return trunc_bps(self.closes[i] - base, base)
 
     def _buy(self, layer, tp, sl, size):
         if layer == "core":
@@ -158,7 +169,7 @@ class Pulse:
                 self.peak = close
             exits = []
             for t in list(self.tranches):
-                gain = (close - t["entry"]) * 10000 // t["entry"]
+                gain = trunc_bps(close - t["entry"], t["entry"])
                 if gain >= t["tp"] or gain <= -t["sl"]:
                     # A sell under $100 is rejected unless it empties the
                     # position: skip such a tranche while others are open.
@@ -172,8 +183,8 @@ class Pulse:
                 return exits
             tot_qty = sum(t["qty"] for t in self.tranches)
             avg = sum(t["qty"] * t["entry"] for t in self.tranches) // tot_qty
-            dd = (self.peak - close) * 10000 // self.peak
-            tot_gain = (close - avg) * 10000 // avg
+            dd = trunc_bps(self.peak - close, self.peak)
+            tot_gain = trunc_bps(close - avg, avg)
             if dd >= TRAIL and tot_gain > 0:
                 self.cool_until = state.seq + COOL
                 self.prev_close = close
@@ -193,7 +204,7 @@ class Pulse:
                     return self._buy("core", CORE_TP, CORE_SL, size)
             if 0 < len(core) < CORE_MAX_TRANCHES:
                 last = core[-1]
-                if (close - last["entry"]) * 10000 // last["entry"] >= CORE_ADDON:
+                if trunc_bps(close - last["entry"], last["entry"]) >= CORE_ADDON:
                     size = min(CORE_TRANCHE, state.cash)
                     if size >= MIN_SELL_VALUE:
                         self.prev_close = close
